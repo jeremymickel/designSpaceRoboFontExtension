@@ -9,6 +9,9 @@ import vanilla
 from fontTools import designspaceLib
 from ufoProcessor import InstanceDescriptor, ufoOperator
 
+from designspaceEditor.mathModelCache import installMathModelAwareCache
+installMathModelAwareCache()
+
 from mojo.UI import CodeEditor, SliderEditStepper
 from mojo.events import addObserver, removeObserver
 from mojo.subscriber import WindowController, Subscriber
