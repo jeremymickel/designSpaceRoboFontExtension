@@ -368,6 +368,7 @@ class GenerateInstanceSheet:
                 if addMathModelSuffix:
                     fontPath = f"{fileName}-{('mm', 'varLib')[mathModel]}{ext}"
 
+                self.allowConflictingKerningGroups(font, fontPath)
                 struct = "zip" if ext == ".ufoz" else None
                 font.save(path=fontPath, structure=struct)
             except Exception as e:
@@ -380,6 +381,34 @@ class GenerateInstanceSheet:
 
     def closeCallback(self, sender):
         self.w.close()
+
+    def allowConflictingKerningGroups(self, font, fontPath=None):
+        """
+        Extrapolated or merged instances can end up with a glyph in more
+        than one kern1 (or kern2) group. fontTools' groups validator rejects
+        that on save ('The glyph "a" occurs in too many kerning groups.'),
+        which would throw away the whole instance. Report the conflicts and
+        write the UFO anyway so the groups can be sorted out afterwards.
+        """
+        conflicts = {}
+        for prefix in ("public.kern1.", "public.kern2."):
+            seen = {}
+            for groupName, glyphNames in font.groups.items():
+                if not groupName.startswith(prefix):
+                    continue
+                for glyphName in glyphNames:
+                    seen.setdefault(glyphName, []).append(groupName)
+            for glyphName, groupNames in seen.items():
+                if len(groupNames) > 1:
+                    conflicts.setdefault(glyphName, []).extend(groupNames)
+        if not conflicts:
+            return
+        label = os.path.basename(fontPath) if fontPath else "instance"
+        print(f"Warning: {label} has glyphs in more than one kerning group; saving without groups validation:")
+        for glyphName in sorted(conflicts):
+            print(f"    {glyphName}: {', '.join(conflicts[glyphName])}")
+        font.groups.ufoLibWriteValidate = False
+        font.kerning.ufoLibWriteValidate = False
 
 
 class AxisListItem(AppKit.NSObject, metaclass=ClassNameIncrementer):
