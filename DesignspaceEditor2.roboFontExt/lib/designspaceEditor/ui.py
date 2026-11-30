@@ -21,7 +21,7 @@ from lib.tools.misc import coalescingDecorator, tryExceptDecorator
 from lib.cells.doubleClickCell import RFDoubleClickCell
 from lib.formatters import PathFormatter
 
-from designspaceProblems import DesignSpaceChecker
+from designspaceProblems import DesignSpaceChecker, DesignSpaceProblem, prettyFontName
 
 from designspaceEditor.designspaceLexer import DesignspaceLexer, TextLexer
 from designspaceEditor.parsers import mapParser, rulesParser, labelsParser, glyphNameParser, variableFontsParser
@@ -40,6 +40,64 @@ registeredAxisTags = [
     ("width", "wdth"),
     ("weight", "wght"),
 ]
+
+
+class DiscreteAwareDesignSpaceChecker(DesignSpaceChecker):
+
+    @staticmethod
+    def _sameDiscreteLocation(first, second):
+        return (first or {}) == (second or {})
+
+    def _fontMatchesDiscreteLocation(self, fontObj, discreteLocation):
+        _continuousLocations, discreteLocations = self.ds.getLocationsForFont(fontObj)
+        if not discreteLocations:
+            return discreteLocation is None
+        return any(self._sameDiscreteLocation(discreteLocation, fontDiscreteLocation) for fontDiscreteLocation in discreteLocations)
+
+    def _anyKerning(self, discreteLocation=None):
+        for fontObj in self.ds.fonts.values():
+            if fontObj is None:
+                continue
+            if not self._fontMatchesDiscreteLocation(fontObj, discreteLocation):
+                continue
+            if len(fontObj.kerning.items()) > 0:
+                return True
+        return False
+
+    def checkKerning(self, discreteLocation=None):
+        nf = self.ds.getNeutralFont(discreteLocation=discreteLocation)
+        if nf is None:
+            return
+        if not self._anyKerning(discreteLocation=discreteLocation):
+            return
+        if len(nf.kerning.items()) == 0:
+            self.problems.append(DesignSpaceProblem(5, 1, dict(fontObj=nf)))
+        if len(nf.groups) == 0:
+            self.problems.append(DesignSpaceProblem(5, 5, dict(fontObj=nf)))
+        defaultGroupNames = list(nf.groups.keys())
+        for fontObj in self.ds.fonts.values():
+            if fontObj == nf:
+                continue
+            if fontObj is None:
+                continue
+            if not self._fontMatchesDiscreteLocation(fontObj, discreteLocation):
+                continue
+            if len(fontObj.kerning.keys()) == 0:
+                self.problems.append(DesignSpaceProblem(5, 0, dict(font=prettyFontName(fontObj))))
+            if len(fontObj.groups.keys()) == 0:
+                self.problems.append(DesignSpaceProblem(5, 6, dict(font=prettyFontName(fontObj))))
+            for sourceGroupName in fontObj.groups.keys():
+                if sourceGroupName not in defaultGroupNames:
+                    self.problems.append(DesignSpaceProblem(5, 3, dict(font=prettyFontName(fontObj), groupName=sourceGroupName)))
+                else:
+                    sourceGroupMembers = list(fontObj.groups[sourceGroupName])
+                    defaultGroupMembers = list(nf.groups[sourceGroupName])
+                    if sourceGroupMembers != defaultGroupMembers:
+                        deets = f'{sourceGroupName}: {sourceGroupMembers}, {defaultGroupMembers}'
+                        if sorted(sourceGroupMembers) == sorted(defaultGroupMembers):
+                            self.problems.append(DesignSpaceProblem(5, 7, dict(font=prettyFontName(fontObj), groupName=sourceGroupName), details=deets))
+                        else:
+                            self.problems.append(DesignSpaceProblem(5, 2, dict(font=prettyFontName(fontObj), groupName=sourceGroupName), details=deets))
 
 
 preferredAxes = [
@@ -1787,7 +1845,7 @@ class DesignspaceEditorController(Subscriber, WindowController, BaseNotification
 
     def validate(self):
         # validate with the designspaceProblems checker
-        checker = DesignSpaceChecker(self.operator)
+        checker = DiscreteAwareDesignSpaceChecker(self.operator)
         checker.checkEverything()
         report = []
         for problem in checker.problems:
