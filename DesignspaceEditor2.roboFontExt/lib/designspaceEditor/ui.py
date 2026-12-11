@@ -1162,6 +1162,12 @@ class DesignspaceEditorController(Subscriber, WindowController, BaseNotification
             callback=self.instancesEditorGenerateToolsCallback,
             segmentDescriptions=instancesEditorGenerateToolsSsegmentDescriptions
         )
+        self.instances.autoNamesButton = vanilla.SegmentedButton(
+            (488, 5, 36, 22),
+            selectionStyle="momentary",
+            callback=self.instancesAutoNamesCallback,
+            segmentDescriptions=[dict(imageObject=symbolImage("wand.and.stars", "primary", pointSize=13.0, scale="small"), width=36)]
+        )
 
         instancesDoubleClickCell = RFDoubleClickCell.alloc().init()
         instancesDoubleClickCell.setDoubleClickCallback_(self.instancesListDoubleClickCallback)
@@ -1669,6 +1675,23 @@ class DesignspaceEditorController(Subscriber, WindowController, BaseNotification
         else:
             instances = self.instances.list
         GenerateInstanceSheet(self.w, self.operator, instances)
+
+    def instancesAutoNamesCallback(self, sender):
+        selection = self.instances.list.getSelection()
+        if not selection:
+            self.showMessage("No instances selected.", "Select one or more instances to update.")
+            return
+
+        with self.holdChanges:
+            for index in selection:
+                item = self.instances.list[index]
+                instanceDescriptor = item["object"]
+                if not instanceDescriptor.familyName or not instanceDescriptor.styleName:
+                    continue
+                instanceDescriptor.postScriptFontName = postScriptNameTransformer(instanceDescriptor.familyName, instanceDescriptor.styleName)
+                instanceDescriptor.styleMapFamilyName, instanceDescriptor.styleMapStyleName = styleMapNameTransformer(instanceDescriptor.familyName, instanceDescriptor.styleName)
+                item.update(self.wrapInstanceDescriptor(instanceDescriptor))
+        self.instancesChanged()
 
     def instancesListEditCallback(self, sender):
         if self.holdChanges:
