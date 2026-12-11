@@ -13,6 +13,7 @@ from mojo.roboFont import RFont, internalFontClasses, CurrentFont, CurrentGlyph
 
 from designspaceEditor.tools import UseVarLib, symbolImage
 from designspaceEditor.parsers.parserTools import numberToString
+from designspaceEditor.previewFeatures import PreviewFeaturesPopover, getFeatureSubstitutions
 
 from mutatorMath import Location
 
@@ -21,6 +22,7 @@ from designspaceEditor import extensionIdentifier
 
 skateboardPreviewTextLibKey = "com.letterror.skateboard.previewText"
 previewTextLibKey = f"{extensionIdentifier}.previewText"
+previewFeaturesLibKey = f"{extensionIdentifier}.previewFeatures"
 
 inverseDefaultKey = f"{extensionIdentifier}.inverse"
 singleLineDefaultKey = f"{extensionIdentifier}.singleLine"
@@ -30,6 +32,8 @@ shouldSortByDefaultKey = f"{extensionIdentifier}.shouldSortBy"
 
 
 previewLocationButtonImage = symbolImage("mappin.and.ellipse", "primary")
+featuresButtonImage = symbolImage("textformat.alt", "primary")
+featuresButtonActiveImage = symbolImage("textformat.alt", (0, .45, 1, 1))
 
 indicatorImageMap = dict(
     source=symbolImage("smallcircle.filled.circle.fill", (1, .5, 0, 1)),
@@ -175,8 +179,13 @@ class LocationPreview(Subscriber, WindowController):
 
         self.shouldSortBy = set(getExtensionDefault(shouldSortByDefaultKey, []))
 
+        self.enabledFeatures = [tag for tag in self.operator.lib.get(previewFeaturesLibKey, []) if isinstance(tag, str)]
+
         self.w = vanilla.FloatingWindow((700, 400), "Location Preview", minSize=(500, 300))
-        self.w.input = vanilla.EditText((10, 10, -80, 22), callback=self.inputCallback)
+        self.w.input = vanilla.EditText((10, 10, -130, 22), callback=self.inputCallback)
+        self.w.features = vanilla.Button((-120, 10, 30, 22), "", callback=self.featuresCallback)
+        self.w.features.getNSButton().setToolTip_("OpenType features")
+        self.updateFeaturesButton()
         self.w.options = vanilla.ActionButton(
             (-80, 10, 30, 22),
             [
@@ -223,6 +232,7 @@ class LocationPreview(Subscriber, WindowController):
 
     def destroy(self):
         removeObserver(self, "spaceCenterDraw")
+        self.featuresPopover = None
         self.operator = None
         self.selectedInstances = None
         self.selectedSources = None
@@ -250,6 +260,8 @@ class LocationPreview(Subscriber, WindowController):
                     glyphNames.extend(currentFont.selectedGlyphNames)
             else:
                 glyphNames.append(glyphName)
+
+        glyphNames = self.applyFeatures(glyphNames)
 
         possibleKerningPairs = ((side1, side2) for side1, side2 in zip(glyphNames[:-1], glyphNames[1:]))
         possibleKerningPairs = list(possibleKerningPairs)
@@ -341,11 +353,80 @@ class LocationPreview(Subscriber, WindowController):
                 f"width: {selection.width:3.1f}",
                 f"area: {selection.area:3.1f}"
             ])
+        elif self.enabledFeatures:
+            self.w.infoText.set([f"features: {', '.join(self.enabledFeatures)}"])
         else:
             self.w.infoText.set([])
 
     def currentLocationCallback(self, sender):
         PreviewLocationFinder(sender, self.operator, self.shouldShowPreviewLocation)
+
+    # features
+
+    def getFeatureFont(self):
+        """
+        The font whose features.fea drives the preview:
+        the default source, or the first source with a feature file.
+        """
+        font = None
+        try:
+            self.operator.loadFonts()
+            defaultDescriptor = self.operator.findDefault()
+            if defaultDescriptor is not None:
+                font = self.operator.fonts.get(defaultDescriptor.name)
+        except Exception:
+            font = None
+
+        def hasFeatures(aFont):
+            try:
+                return bool((aFont.features.text or "").strip())
+            except Exception:
+                return False
+
+        if font is None or not hasFeatures(font):
+            for candidate in self.operator.fonts.values():
+                if candidate is not None and hasFeatures(candidate):
+                    return candidate
+        return font
+
+    def getFeatureSubstitutions(self):
+        return getFeatureSubstitutions(self.getFeatureFont())
+
+    def applyFeatures(self, glyphNames):
+        if not self.enabledFeatures:
+            return glyphNames
+        substitutions = self.getFeatureSubstitutions()
+        if substitutions is None:
+            return glyphNames
+        try:
+            return substitutions.apply(glyphNames, self.enabledFeatures)
+        except Exception as e:
+            print(f"Location Preview: could not apply features: {e}")
+            return glyphNames
+
+    def updateFeaturesButton(self):
+        button = self.w.features.getNSButton()
+        image = featuresButtonActiveImage if self.enabledFeatures else featuresButtonImage
+        if image is not None:
+            button.setImage_(image)
+            button.setTitle_("")
+        else:
+            button.setTitle_("fi")
+
+    featuresPopover = None
+
+    def featuresCallback(self, sender):
+        # keep a reference: a plain vanilla popover is not retained by anything else
+        self.featuresPopover = PreviewFeaturesPopover(sender, self.getFeatureSubstitutions(), self.enabledFeatures, self.featuresDidChange)
+
+    def featuresDidChange(self, enabledTags):
+        self.enabledFeatures = list(enabledTags)
+        if self.enabledFeatures:
+            self.operator.lib[previewFeaturesLibKey] = self.enabledFeatures
+        elif previewFeaturesLibKey in self.operator.lib:
+            del self.operator.lib[previewFeaturesLibKey]
+        self.updateFeaturesButton()
+        self.updatePreview()
 
     # menu callbacks
 
