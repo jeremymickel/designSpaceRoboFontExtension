@@ -15,6 +15,7 @@ from designspaceEditor.tools import UseVarLib, symbolImage
 from designspaceEditor.parsers.parserTools import numberToString
 
 from mutatorMath import Location
+from ufoProcessor import ufoOperator
 
 from designspaceEditor import extensionIdentifier
 
@@ -27,6 +28,7 @@ singleLineDefaultKey = f"{extensionIdentifier}.singleLine"
 showSourcesDefaultKey = f"{extensionIdentifier}.showSources"
 showInstancesDefaultKey = f"{extensionIdentifier}.showInstances"
 shouldSortByDefaultKey = f"{extensionIdentifier}.shouldSortBy"
+useVarLibDefaultKey = f"{extensionIdentifier}.locationPreviewUseVarLib"
 
 
 previewLocationButtonImage = symbolImage("mappin.and.ellipse", "primary")
@@ -152,7 +154,11 @@ class LocationPreview(Subscriber, WindowController):
             if font is not None:
                 upms.add(font.info.unitsPerEm)
 
-        with UseVarLib(self.operator, useVarLib=False):
+        # The math model for this window. Off: MutatorMath, as before.
+        # On: fontTools varLib, which is what a built variable font does.
+        self.shouldUseVarLib = getExtensionDefault(useVarLibDefaultKey, False)
+
+        with UseVarLib(self.operator, useVarLib=self.shouldUseVarLib):
             for instance in self.operator.instances:
                 #continuousLocation, discreteLocation = self.operator.splitLocation(instance.location)
                 #infoMutator = self.operator.getInfoMutator(discreteLocation)
@@ -185,6 +191,8 @@ class LocationPreview(Subscriber, WindowController):
                 "----",
                 dict(title="Show Sources", callback=self.showSourcesMenuItemCallback, state=self.shouldShowSources),
                 dict(title="Show Instances", callback=self.showInstancesMenuItemCallback, state=self.shouldShowInstances),
+                "----",
+                dict(title="Use VarLib Math", callback=self.useVarLibMenuItemCallback, state=self.shouldUseVarLib),
                 "----",
                 dict(title="Sort Line by Area", callback=self.sortByLineAreaMenuItemCallback, state="area" in self.shouldSortBy),
                 dict(title="Sort Line by Length", callback=self.sortByLineLengthMenuItemCallback, state="length" in self.shouldSortBy),
@@ -272,7 +280,7 @@ class LocationPreview(Subscriber, WindowController):
 
         lines = []
 
-        with UseVarLib(self.operator, useVarLib=False):
+        with UseVarLib(self.operator, useVarLib=self.shouldUseVarLib):
             try:
                 for descriptor in selectedDescriptors:
                     lineItem = dict(
@@ -287,7 +295,9 @@ class LocationPreview(Subscriber, WindowController):
                     kerningObject = self.operator.makeOneKerning(fullDesignLocation, pairs=possibleKerningPairs)
                     for glyphName in glyphNames:
                         # do not bend, reasoning: the descriptor locations are in designspace values.
-                        mathGlyph = self.operator.makeOneGlyph(glyphName, fullDesignLocation, decomposeComponents=True)
+                        # makeOneGlyph sets operator.useVarlib from its own argument (default False),
+                        # so the model has to be passed here: the context manager alone does not reach it.
+                        mathGlyph = self.operator.makeOneGlyph(glyphName, fullDesignLocation, decomposeComponents=True, useVarlib=self.shouldUseVarLib)
                         if mathGlyph is not None:
                             dest = internalFontClasses.createGlyphObject()
                             mathGlyph.extractGlyph(dest)
@@ -379,6 +389,16 @@ class LocationPreview(Subscriber, WindowController):
         self.shouldShowInstances = not sender.state()
         setExtensionDefault(showInstancesDefaultKey, self.shouldShowInstances)
         sender.setState_(self.shouldShowInstances)
+        self.updatePreview()
+
+    def useVarLibMenuItemCallback(self, sender):
+        self.shouldUseVarLib = not sender.state()
+        setExtensionDefault(useVarLibDefaultKey, self.shouldUseVarLib)
+        sender.setState_(self.shouldUseVarLib)
+        # ufoProcessor caches mutators without the math model in the key, so drop this
+        # operator's entries or the other model's mutators would be served again.
+        # The base class method only clears the cache: no change notifications.
+        ufoOperator.UFOOperator.changed(self.operator)
         self.updatePreview()
 
     def _resolveSortBy(self, sender, key):
